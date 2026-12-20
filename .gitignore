@@ -6,6 +6,15 @@ dist/
 wheels/
 *.egg-info
 
-# Virtual environments
-.venv
+# Virtual environments & local secrets
+.venv/
 .env
+
+# Tool caches & generated outputs
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+benchmarks/results/
+
+# Editor settings
+.vscode/

@@ -1,7 +1,7 @@
 [project]
 name = "pulsestream-engine"
 version = "0.1.0"
-description = "Add your description here"
+description = "High-throughput distributed discussion and comments backend built with FastAPI, PostgreSQL, and Redis."
 readme = "README.md"
 authors = [
     { name = "Mohamed-hesham-21", email = "mohamedmaybe4u@gmail.com" }
@@ -11,7 +11,6 @@ dependencies = [
     "fastapi>=0.163.1",
     "grpcio>=1.85.1",
     "grpcio-tools>=1.85.1",
-    "httpx2>=2.16.2",
     "orjson>=3.13.0",
     "psycopg[binary]>=3.3.9",
     "pydantic>=2.14.3",
@@ -20,12 +19,8 @@ dependencies = [
     "uvicorn[standard]>=0.54.0",
 ]
 
-[project.scripts]
-pulsestream-engine = "pulsestream_engine:main"
-
-[build-system]
-requires = ["uv_build>=0.13.7,<0.14.0"]
-build-backend = "uv_build"
+[tool.uv]
+package = false
 
 [dependency-groups]
 dev = [
@@ -38,3 +33,6 @@ dev = [
 pythonpath = ["."]
 testpaths = ["tests"]
 asyncio_default_fixture_loop_scope = "function"
+markers = [
+    "integration: tests requiring live PostgreSQL and Redis services",
+]

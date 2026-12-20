@@ -4,10 +4,19 @@ Living status tracker read at the start of every session alongside `docs/PLAN.md
 
 ---
 
-## Current Focus
-- **Completed:** Phase 0 (Git history rebuild, LF normalization, repo cleanup, root `AGENTS.md`, `PLAN.md` & `PROGRESS.md`).
-- **Baseline:** `25 / 25` unit tests passing (`~0.8s`), 1M-comment cursor seek at depth 500,000 in `~2.5 ms` ASC / `~1.6 ms` DESC (`< 15 ms` SLA).
-- **Next Task:** **Phase A.0** (`src/config.py` `pydantic-settings` scaffold on `chore/settings`), followed by **Phase A.1** (`NODE_ID` unification in mentor mode).
+## Next Session Handoff (Cross-PC Resume Point)
+- **Where we stopped (`2026-12-20`):** Finished **Phase 0** completely. Clean 28+ commit history is live on `origin/main`, root `AGENTS.md` is active, and `25 / 25` tests pass (`~0.8s`, 1M cursor benchmark `< 3 ms`). No Phase A code has been started yet.
+- **If pulling on another PC that had an older clone:** Because `origin/main` was rewritten in Phase 0, run:
+  ```bash
+  git fetch origin
+  git reset --hard origin/main
+  uv sync
+  ```
+  *(Also recreate local `.env` from `.env.example` since `.env` is gitignored.)*
+- **Exact first steps when resuming ("start Phase A"):**
+  1. Create branch `chore/settings` off `main`.
+  2. **Task A.0 (Mentor implements):** Scaffold `src/config.py` with `pydantic-settings` (`Settings` + cached `get_settings()`), expand `.env.example`, and add `pydantic-settings`, `ruff`, and `mypy` to `pyproject.toml`.
+  3. **Task A.1 (Builder implements in mentor mode):** Give **Level-1 concept hint only** for unifying `NODE_ID` (`0..1023` strict integer, no `% 1024` wrap) across `CommentController` and `GET /health` — do **not** write full code unless the user says `"show me"`, and quiz on Snowflake bit-packing after A.1 is reviewed!
 
 ---
 

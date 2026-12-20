@@ -16,7 +16,90 @@ Living technical plan read at the start of every session alongside `docs/PROGRES
 | **D6** | **Repository scope:** Backend-only repository with CORS configured (`expose_headers=["X-DB-Node", "X-Cache-Status"]`); frontend lives in a separate repo in Phase D. |
 | **D7** | **Dual storage/cache adapters:** Keep `InMemoryCommentRepository` and in-memory `CacheAsideCoordinator` behind `Protocol` interfaces so unit tests and the 1M-row bisect benchmark stay sub-second, while production runs on `PostgresCommentRepository` + `RedisCache`. |
 | **D8** | **Repository hygiene:** Non-package service layout (`[tool.uv] package = false`), LF line-ending normalization via `.gitattributes`, generated `openapi.yaml`, and root `AGENTS.md`. |
-| **D9** | **Quality gates:** Short-lived feature branches merged via PRs into `main`, gated by GitHub Actions CI (`ruff` lint/format check, unit tests, PG+Redis integration job, and non-blocking `mypy`). |
+| **D9** | **Quality gates & commit style:** Short-lived feature branches (`chore/settings`, `feat/a1-node-id`, …) merged via PRs into `main`, gated by GitHub Actions CI (`ruff` lint/format check, unit tests, PG+Redis integration job, and non-blocking `mypy`). Commit messages strictly follow `<type>(<scope>): <lowercase verb phrase>` (with concise `- Verb ...` bullets only when multi-part — no emojis, em-dashes, or AI boilerplate). |
+
+---
+
+## Detailed Specifications (Phases A & B)
+
+### Phase A.0 — `Settings` Specification (`src/config.py`)
+`pydantic-settings` `BaseSettings` exposed via cached `get_settings()`:
+- `env`: `Literal["development", "test", "production"] = "development"`
+- `node_id`: `int = Field(default=1, ge=0, le=1023)` (strictly validated `0..1023`, no silent `% 1024` wrap)
+- `region`: `str = "us-east-2a"`
+- `cors_origins`: comma-separated / list (`http://localhost:3000`, `http://localhost:5173`)
+- `cache_ttl_seconds`: `float = 30.0`, `cache_max_ttl_seconds`: `float = 300.0`
+- `database_primary_url`: `str`, `database_replica_urls`: `list[str]`, `redis_url`: `str`
+- `storage_backend`: `Literal["memory", "postgres"] = "memory"`
+- `cache_backend`: `Literal["memory", "redis"] = "memory"`
+
+### Phase A — Review & Quiz Checkpoints
+- **Review focus:** Generation-counter invariant (*"a value loaded before an invalidation or `set()` can never overwrite cache after it"*); deterministic test timing (injectable clock + `threading.Event`, zero `time.sleep` races).
+- **Quizzes:** (1) Why `NODE_ID % 1024` silently risks Snowflake collisions across nodes; (2) Why `ContextVar` instead of `threading.local()` under `anyio`/FastAPI threadpools; (3) Stale load after `invalidate()` vs. slow replica load overwriting `strong_consistency` `set()`, and why one per-key generation counter solves both; (4) What worst-case failure mode `max_ttl` bounds on sliding TTL.
+
+### Phase B — Target Layering & Boundary Rule
+```mermaid
+flowchart TD
+    R["routers/ (comments, posts)"] --> C["controllers/ (CommentController, PostController)"]
+    C --> CA["CacheCoordinator protocol"]
+    C --> REPO["CommentRepository / PostRepository protocols"]
+    C --> DR["DatabaseRouter (picks node NAME)"]
+    CA --> MEMC["InMemoryCache (CacheAsideCoordinator)"]
+    CA --> RC["RedisCache"]
+    REPO --> MEMR["InMemoryCommentRepository (dicts + bisect)"]
+    REPO --> PGR["PostgresCommentRepository"]
+    PGR --> PR["PoolRegistry: node name -> psycopg ConnectionPool"]
+    DR -.-> PR
+```
+- **Layer boundary rule:** Controllers own orchestration (Snowflake ID minting, cache keys, version counters, consistency policy, `ContextVar` telemetry). Repositories own storage only and know nothing about caching. `DatabaseRouter` continues returning a logical **node name** (`primary`, `replica-1`, …), and `PoolRegistry` resolves that name to a `psycopg_pool.ConnectionPool`, keeping `X-DB-Node` telemetry intact.
+
+### Phase B.1 — `CommentRepository` Contract (Signatures Only — Builder Implements)
+```python
+class CommentRepository(Protocol):
+    def insert(self, conn: Conn, record: CommentRecord) -> None: ...
+    def get(self, conn: Conn, comment_id: int) -> CommentRecord | None: ...
+    def page_top_level(
+        self, conn: Conn, post_id: int, cursor_id: int | None, sort: SortOrder, limit: int
+    ) -> list[CommentRecord]: ...
+    def page_replies(
+        self, conn: Conn, parent_id: int, cursor_id: int | None, sort: SortOrder, limit: int
+    ) -> list[CommentRecord]: ...
+    def query(
+        self,
+        conn: Conn,
+        post_id: int | None,
+        user_id: int | None,
+        cursor_id: int | None,
+        sort: SortOrder,
+        limit: int,
+    ) -> list[CommentRecord]: ...
+    def replace(self, conn: Conn, comment_id: int, fields: CommentReplace) -> CommentRecord | None: ...
+    def patch(self, conn: Conn, comment_id: int, updates: dict[str, Any]) -> CommentRecord | None: ...
+    def delete_cascade(self, conn: Conn, comment_id: int) -> list[int]: ...  # returns all deleted IDs
+```
+
+### Phase B.2 — PostgreSQL Schema Specification (`infra/migrations/0001_init.sql`)
+- **`posts`** (unpartitioned): `post_id BIGINT PRIMARY KEY` (Snowflake), `title VARCHAR(200) NOT NULL`, `body TEXT NOT NULL`, `author_name VARCHAR(64) NOT NULL`, `created_at_ms BIGINT NOT NULL`.
+- **`comments`** (`PARTITION BY HASH (post_id)`, 4 partitions `comments_p0..p3`):
+  - `comment_id BIGINT NOT NULL` (Snowflake)
+  - `post_id BIGINT NOT NULL REFERENCES posts(post_id) ON DELETE CASCADE`
+  - `parent_comment_id BIGINT NULL`
+  - `user_id BIGINT NOT NULL`
+  - `author_name VARCHAR(64) NOT NULL`
+  - `content TEXT NOT NULL CHECK (length(content) BETWEEN 1 AND 2000)`
+  - `is_pinned BOOLEAN NOT NULL DEFAULT FALSE`
+  - `created_at_ms BIGINT NOT NULL`, `updated_at_ms BIGINT NULL`
+  - `PRIMARY KEY (post_id, comment_id)`
+  - `FOREIGN KEY (post_id, parent_comment_id) REFERENCES comments (post_id, comment_id) ON DELETE CASCADE` (`MATCH SIMPLE`)
+- **Indexes:**
+  1. `(post_id, comment_id) WHERE parent_comment_id IS NULL` — top-level keyset seek (`comment_id > :cursor` ASC / `< :cursor` DESC)
+  2. `(parent_comment_id, comment_id) WHERE parent_comment_id IS NOT NULL` — reply keyset seek
+  3. `(user_id, comment_id)` — user history feed
+  4. `(comment_id)` — point lookup `GET /comments/{id}` without `post_id` (scans partitions' indexes; trade-off documented in ADR `05`)
+
+### Phase B — Review & Quiz Checkpoints
+- **Review focus:** Transaction boundaries (reply parent lookup + insert; recursive-CTE descendant ID collection + `DELETE` in one transaction), parameterized SQL only, pool exhaustion & `psycopg.OperationalError -> DatabaseUnavailableError -> 503`, and **cache invalidation strictly after DB commit**.
+- **Quizzes:** (1) Why single-column self-FK fails on `HASH(post_id)` partitions while composite `(post_id, parent_comment_id)` works; (2) Invalidate-before-commit vs. after-commit race; (3) Why Redis `INCR` makes versioned keys safe across stateless nodes; (4) `GETEX` sliding TTL vs. `max_ttl`; (5) Fixed-window vs. sliding-window rate limiting.
 
 ---
 

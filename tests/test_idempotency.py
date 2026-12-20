@@ -2,23 +2,25 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
+from src.controllers.comments import CommentController
 from src.main import app
-from src.routers.comments import controller
-
-client = TestClient(app)
+from src.routers.comments import get_controller
 
 
-@pytest.fixture(autouse=True)
-def reset_controller_state():
-    """Clears in-memory store and secondary indexes before each test for clean isolation."""
-    controller._store.clear()
-    controller._post_index.clear()
-    controller._user_index.clear()
-    controller._reply_index.clear()
-    yield
+@pytest.fixture
+def controller() -> CommentController:
+    return CommentController()
 
 
-def test_health_endpoint():
+@pytest.fixture
+def client(controller: CommentController):
+    app.dependency_overrides[get_controller] = lambda: controller
+    with TestClient(app) as test_client:
+        yield test_client
+    app.dependency_overrides.clear()
+
+
+def test_health_endpoint(client: TestClient):
     """Verifies load balancer health check endpoint."""
     res = client.get("/health")
     assert res.status_code == 200
@@ -28,7 +30,7 @@ def test_health_endpoint():
     assert "region" in data
 
 
-def test_post_creation_is_not_idempotent():
+def test_post_creation_is_not_idempotent(client: TestClient):
     """Proves POST /posts/{id}/comments mints a new resource on every retry (201 Created)."""
     payload = {"user_id": 101, "content": "Hello distributed world!"}
 
@@ -44,7 +46,7 @@ def test_post_creation_is_not_idempotent():
     assert len(client.get("/api/v1/posts/10/comments").json()) == 2
 
 
-def test_put_full_replacement_is_idempotent_and_updates_user_index():
+def test_put_full_replacement_is_idempotent_and_updates_user_index(client: TestClient):
     """Proves repeating PUT 10 times produces identical state and updates secondary user indexes."""
     create_res = client.post(
         "/api/v1/posts/20/comments",
@@ -81,7 +83,7 @@ def test_put_full_replacement_is_idempotent_and_updates_user_index():
     assert user2_comments[0]["comment_id"] == cid
 
 
-def test_patch_partial_update_is_idempotent():
+def test_patch_partial_update_is_idempotent(client: TestClient):
     """Proves PATCH modifies only sent fields without erasing omitted attributes."""
     create_res = client.post(
         "/api/v1/posts/30/comments",
@@ -97,7 +99,7 @@ def test_patch_partial_update_is_idempotent():
         assert patch_res.json()["content"] == "Preserve this text"
 
 
-def test_tombstone_delete_and_404_semantics():
+def test_tombstone_delete_and_404_semantics(client: TestClient):
     """Proves O(1) tombstone delete returns 204 once, then 404 on subsequent reads/mutations."""
     create_res = client.post(
         "/api/v1/posts/40/comments",
@@ -129,7 +131,7 @@ def test_tombstone_delete_and_404_semantics():
     assert client.get("/api/v1/posts/40/comments").json() == []
 
 
-def test_nested_replies_and_query_filtering():
+def test_nested_replies_and_query_filtering(client: TestClient):
     """Verifies reply thread inheritance and multi-attribute query planner filtering."""
     parent = client.post(
         "/api/v1/posts/50/comments",
@@ -156,7 +158,7 @@ def test_nested_replies_and_query_filtering():
     assert filtered[0]["comment_id"] == parent_id
 
 
-def test_pydantic_and_query_validation_422_guards():
+def test_pydantic_and_query_validation_422_guards(client: TestClient):
     """Verifies invalid JSON payloads and out-of-range query limits are rejected with 422."""
     # Empty content string violates Field(min_length=1)
     bad_post = client.post("/api/v1/posts/1/comments", json={"user_id": 1, "content": ""})
@@ -167,7 +169,10 @@ def test_pydantic_and_query_validation_422_guards():
     assert bad_limit.status_code == 422
 
 
-def test_one_million_comments_cursor_benchmark():
+def test_one_million_comments_cursor_benchmark(
+    client: TestClient,
+    controller: CommentController,
+):
     """
     Seeds 1,000,000 comments onto a single post and benchmarks O(log N) bisect cursor
     pagination jumping straight to comment #500,000 in both ASC and DESC orders.
@@ -224,3 +229,15 @@ def test_one_million_comments_cursor_benchmark():
     )
     assert asc_ms < 15.0
     assert desc_ms < 15.0
+    
+def test_telemetry_headers(client: TestClient):
+    cid = client.post(
+        "/api/v1/posts/60/comments", json={"user_id": 1, "content": "hi"}
+    ).json()["comment_id"]
+
+    first = client.get(f"/api/v1/comments/{cid}")
+    second = client.get(f"/api/v1/comments/{cid}")
+
+    assert first.headers["X-Cache-Status"] == "MISS"
+    assert second.headers["X-Cache-Status"] == "HIT"
+    assert second.headers["X-DB-Node"] == "cache"

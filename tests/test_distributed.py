@@ -1,6 +1,11 @@
+from collections import Counter
 import threading
-import pytest
 from unittest.mock import patch
+
+import pytest
+
+from src.distributed.consistent_hash import ConsistentHashRing
+from src.distributed.quorum_simulator import QuorumCluster, QuorumError
 from src.distributed.snowflake import SnowflakeGenerator
 
 
@@ -58,8 +63,6 @@ def test_burst_uniqueness_and_monotonic_sorting():
     assert all(i > 0 for i in ids)
 
     # 3. Every ID must be strictly greater than the previous one (chronologically sortable)
-    changed = 1
-
     for i in range(1, count):
         assert ids[i] > ids[i - 1], f"ID at index {i} was not strictly increasing!"
         
@@ -92,10 +95,6 @@ def test_multithreaded_concurrency():
     all_ids = [sid for sublist in results for sid in sublist]
     assert len(all_ids) == num_threads * ids_per_thread
     assert len(set(all_ids)) == num_threads * ids_per_thread
-
-
-from collections import Counter
-from distributed.consistent_hash import ConsistentHashRing
 
 
 def test_ring_empty_and_validation():
@@ -171,10 +170,6 @@ def test_minimal_key_remapping_on_scale_out():
 
 
 
-import pytest
-from src.distributed.quorum_simulator import QuorumCluster, QuorumError
-
-
 def test_quorum_cluster_initialization():
     """Verify initialization boundaries and validation."""
     cluster = QuorumCluster(nodes=["n1", "n2", "n3", "n4"], rf=3)
@@ -203,6 +198,7 @@ def test_strong_consistency_with_replication_lag():
 
     # Write v2 with simulation of replication lag (only written to first W=2 nodes)
     v2 = cluster.write("post:100", "Hello World v2", w=2, simulate_lag=True)
+    assert v2 > v1
 
     # Read quorum (R=2) must successfully reconcile and return v2
     assert cluster.read("post:100", r=2) == "Hello World v2"

@@ -5,18 +5,23 @@ Living status tracker read at the start of every session alongside `docs/PLAN.md
 ---
 
 ## Next Session Handoff (Cross-PC Resume Point)
-- **Where we stopped (`2026-12-21`):** Finished **Phase 0** and finalized the expanded roadmap (**Decisions `D1–D10`**, including Dual Live-Demo Architecture: Multi-PC Lab Mode + Audience QR-Code WebSocket Talk Mode + Live Talk Playbook) in `docs/PLAN.md` and `docs/PROGRESS.md`. No Phase A code has been started yet.
-- **If pulling on another PC that had an older clone:** Because `origin/main` was rewritten in Phase 0, run:
+- **Where we stopped (`2026-12-21`):** Completed **Task A.0** on branch `chore/settings` (`src/config.py` with `pydantic-settings` + `parse_replica_urls()`, expanded `.env.example`, added `pydantic-settings`/`ruff`/`mypy` to `pyproject.toml`, and fixed `tests/test_distributed.py` imports; `25/25` tests passing, `ruff check src tests` clean).
+- **To resume on another PC:**
   ```bash
   git fetch origin
-  git reset --hard origin/main
+  git checkout chore/settings
+  git pull origin chore/settings
   uv sync
   ```
-  *(Also recreate local `.env` from `.env.example` since `.env` is gitignored.)*
-- **Exact first steps when resuming ("start Phase A"):**
-  1. Create branch `chore/settings` off `main`.
-  2. **Task A.0 (Mentor implements):** Scaffold `src/config.py` with `pydantic-settings` (`Settings` + cached `get_settings()`, including `node_label`, optional `label=dsn` replica entries, `enable_live_demo`, `demo_admin_token`), expand `.env.example`, add `pydantic-settings`, `ruff`, and `mypy` to `pyproject.toml`, and fix the 1-line import in `tests/test_distributed.py:98` (`from src.distributed.consistent_hash` instead of `from distributed.consistent_hash`) so `uv run pytest` passes on a clean `.venv`.
-  3. **Task A.1 (Builder implements in mentor mode):** Give **Level-1 concept hint only** for unifying `NODE_ID` (`0..1023` strict integer, no `% 1024` wrap) across `CommentController` and `GET /health` — do **not** write full code unless the user says `"show me"`, and quiz on Snowflake bit-packing after A.1 is reviewed!
+  *(Ensure local `.env` exists from `.env.example` since `.env` is gitignored.)*
+- **Exact first steps when resuming:**
+  1. **Architecture walkthrough (`src/` request-flow review):** Walk through the core files in request order, one step at a time, before modifying production logic:
+     - Step 1: `src/main.py` + `src/config.py` (boot, settings, CORS, exception handling, `/health`)
+     - Step 2: `src/models/schemas.py` + `src/routers/comments.py` (validation, DI, telemetry headers)
+     - Step 3: `src/dal/router.py` (`DatabaseRouter` + `CacheAsideCoordinator`)
+     - Step 4: `src/controllers/comments.py` (indexes, `bisect` pagination, cache versioning, `ContextVar`)
+     - Step 5: `src/distributed/` (`snowflake.py`, `consistent_hash.py`, `quorum_simulator.py`)
+  2. **Task A.1 (Builder implements in mentor mode):** Branch `feat/a1-node-id` (after merging `chore/settings` to `main` or off `chore/settings`) and unify strict numeric `NODE_ID` (`0..1023`, no `% 1024` wrap) across `CommentController` and `GET /health`, followed by the Snowflake bit-packing quiz.
 
 ---
 
@@ -31,7 +36,7 @@ Living status tracker read at the start of every session alongside `docs/PLAN.md
 - [x] Refresh `README.md` and create `docs/PLAN.md` + `docs/PROGRESS.md`
 
 ### Phase A — Close Sprint 3
-- [ ] **A.0:** `src/config.py` (`pydantic-settings`), `.env.example`, `ruff` & `mypy` setup
+- [x] **A.0:** `src/config.py` (`pydantic-settings`), `.env.example`, `ruff` & `mypy` setup
 - [ ] **A.1:** Unify strict numeric `NODE_ID` (`0..1023`) across controller and `/health`
 - [ ] **A.2:** Move `_db_node_var` and `_cache_status_var` to module scope
 - [ ] **A.3:** Add per-key generation counter and `max_ttl` cap to `CacheAsideCoordinator`
@@ -82,7 +87,7 @@ Living status tracker read at the start of every session alongside `docs/PLAN.md
 | 17 | `dal/router.py` | Slow stale loader overwriting `invalidate()`/`set()` & unbounded sliding TTL | **Open (Phase A.3)** |
 | 18 | `tests/test_idempotency.py` | `ImportError` on removed module-global `controller` | **Fixed** (per-test fixtures) |
 | 19 | Multi-node storage | Process-local `_store` and version dicts not shared across API containers | **Planned (Phase B)** |
-| 20 | `tests/test_distributed.py` | Line 98 imports `distributed.consistent_hash` without `src.` prefix (fails on fresh `.venv` with `package = false`) | **Open (Phase A.0)** |
+| 20 | `tests/test_distributed.py` | Line 98 imports `distributed.consistent_hash` without `src.` prefix (fails on fresh `.venv` with `package = false`) | **Fixed (Phase A.0)** |
 
 ---
 
@@ -92,6 +97,7 @@ Living status tracker read at the start of every session alongside `docs/PLAN.md
 | :--- | :--- |
 | `2026-12-20` | Audited repo vs. `project_desc_1/2`, verified `25/25` tests passing (`2.46 ms` ASC / `1.64 ms` DESC on 1M benchmark), locked architectural decisions `D1–D9`, and rebuilt clean git history (`Phase 0`). |
 | `2026-12-21` | Added Decision `D10` (Dual Live-Demo Architecture: Multi-PC Lab Mode + Audience QR-Code WebSocket Talk Mode + Live Talk Playbook) across Phases A–D in `PLAN.md` and `PROGRESS.md`. |
+| `2026-12-21` | Completed Task A.0 on `chore/settings` (`Settings` with `pydantic-settings`, `.env.example`, `ruff`/`mypy` setup, and `test_distributed.py` import fix; `25/25` tests passing). |
 
 ---
 

@@ -5,7 +5,7 @@ Living status tracker read at the start of every session alongside `docs/PLAN.md
 ---
 
 ## Next Session Handoff (Cross-PC Resume Point)
-- **Where we stopped (`2026-12-20`):** Finished **Phase 0** completely. Clean 28+ commit history is live on `origin/main`, root `AGENTS.md` is active, and `25 / 25` tests pass (`~0.8s`, 1M cursor benchmark `< 3 ms`). No Phase A code has been started yet.
+- **Where we stopped (`2026-12-21`):** Finished **Phase 0** and finalized the expanded roadmap (**Decisions `D1–D10`**, including Dual Live-Demo Architecture: Multi-PC Lab Mode + Audience QR-Code WebSocket Talk Mode + Live Talk Playbook) in `docs/PLAN.md` and `docs/PROGRESS.md`. No Phase A code has been started yet.
 - **If pulling on another PC that had an older clone:** Because `origin/main` was rewritten in Phase 0, run:
   ```bash
   git fetch origin
@@ -15,7 +15,7 @@ Living status tracker read at the start of every session alongside `docs/PLAN.md
   *(Also recreate local `.env` from `.env.example` since `.env` is gitignored.)*
 - **Exact first steps when resuming ("start Phase A"):**
   1. Create branch `chore/settings` off `main`.
-  2. **Task A.0 (Mentor implements):** Scaffold `src/config.py` with `pydantic-settings` (`Settings` + cached `get_settings()`), expand `.env.example`, and add `pydantic-settings`, `ruff`, and `mypy` to `pyproject.toml`.
+  2. **Task A.0 (Mentor implements):** Scaffold `src/config.py` with `pydantic-settings` (`Settings` + cached `get_settings()`, including `node_label`, optional `label=dsn` replica entries, `enable_live_demo`, `demo_admin_token`), expand `.env.example`, add `pydantic-settings`, `ruff`, and `mypy` to `pyproject.toml`, and fix the 1-line import in `tests/test_distributed.py:98` (`from src.distributed.consistent_hash` instead of `from distributed.consistent_hash`) so `uv run pytest` passes on a clean `.venv`.
   3. **Task A.1 (Builder implements in mentor mode):** Give **Level-1 concept hint only** for unifying `NODE_ID` (`0..1023` strict integer, no `% 1024` wrap) across `CommentController` and `GET /health` — do **not** write full code unless the user says `"show me"`, and quiz on Snowflake bit-packing after A.1 is reviewed!
 
 ---
@@ -51,10 +51,11 @@ Living status tracker read at the start of every session alongside `docs/PLAN.md
 - [ ] **B.7:** Storage/cache backend factory + `-m integration` pytest fixtures
 - [ ] **B.8:** Dual-backend integration & replica-lag test suite
 - [ ] **B.9:** Two-node statelessness proof (`:8001` + `:8002`)
+- [ ] **B.10:** Cluster topology (`GET /api/v1/cluster/topology` + WAL lag) & admin-gated live node control API (`src/routers/cluster.py`)
 
 ### Phase C & Phase D (Milestones)
-- [ ] **Phase C:** WebSockets + Redis Pub/Sub, Strawberry GraphQL + DataLoaders, `moderation.proto` gRPC service
-- [ ] **Phase D:** `Dockerfile`, 3-node Nginx cluster (`proxy_cache_lock`), `p50`/`p95`/`p99` load benchmarks, ADR `03`, HTTPS deployment guide
+- [ ] **Phase C:** WebSockets + Redis Pub/Sub, Strawberry GraphQL + DataLoaders, `moderation.proto` gRPC service, and decoupled Audience-as-a-Node Live Talk WS engine (`ws/demo/node`, `ws/demo/observer`)
+- [ ] **Phase D:** `Dockerfile`, 3-node Nginx cluster (`proxy_cache_lock`), `p50`/`p95`/`p99` load benchmarks, Multi-PC friend join scripts, ADR `03`, HTTPS deployment guide, and `docs/07-live-talk-demo-playbook.md`
 
 ---
 
@@ -81,6 +82,7 @@ Living status tracker read at the start of every session alongside `docs/PLAN.md
 | 17 | `dal/router.py` | Slow stale loader overwriting `invalidate()`/`set()` & unbounded sliding TTL | **Open (Phase A.3)** |
 | 18 | `tests/test_idempotency.py` | `ImportError` on removed module-global `controller` | **Fixed** (per-test fixtures) |
 | 19 | Multi-node storage | Process-local `_store` and version dicts not shared across API containers | **Planned (Phase B)** |
+| 20 | `tests/test_distributed.py` | Line 98 imports `distributed.consistent_hash` without `src.` prefix (fails on fresh `.venv` with `package = false`) | **Open (Phase A.0)** |
 
 ---
 
@@ -89,6 +91,7 @@ Living status tracker read at the start of every session alongside `docs/PLAN.md
 | Date | Summary |
 | :--- | :--- |
 | `2026-12-20` | Audited repo vs. `project_desc_1/2`, verified `25/25` tests passing (`2.46 ms` ASC / `1.64 ms` DESC on 1M benchmark), locked architectural decisions `D1–D9`, and rebuilt clean git history (`Phase 0`). |
+| `2026-12-21` | Added Decision `D10` (Dual Live-Demo Architecture: Multi-PC Lab Mode + Audience QR-Code WebSocket Talk Mode + Live Talk Playbook) across Phases A–D in `PLAN.md` and `PROGRESS.md`. |
 
 ---
 
